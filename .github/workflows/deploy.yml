@@ -1,0 +1,73 @@
+name: Scan and deploy
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Never run two deploys at once, and never cancel one halfway
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+# Actions are pinned to exact commits because version tags can be hijacked
+jobs:
+  scan:
+    name: Trivy security scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scan the code
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          severity: CRITICAL
+          exit-code: "1"
+
+      - name: Build the image
+        run: docker build --pull -t finpulze-api:scan ./app
+
+      - name: Scan the image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: finpulze-api:scan
+          scanners: vuln,secret
+          severity: CRITICAL
+          exit-code: "1"
+
+  deploy:
+    name: Deploy to EC2
+    needs: scan # no deploy unless the scan passes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The server's .env is not in the repository, so this never touches it
+      - name: Copy files to the server (SCP)
+        uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ubuntu
+          key: ${{ secrets.EC2_SSH_KEY }}
+          source: "app,scripts,nginx,infra,docs,README.md,.env.example"
+          target: /home/ubuntu/finpulze
+          overwrite: true
+
+      - name: Rebuild and restart the container (SSH)
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ubuntu
+          key: ${{ secrets.EC2_SSH_KEY }}
+          command_timeout: 20m
+          script: bash /home/ubuntu/finpulze/scripts/deploy.sh

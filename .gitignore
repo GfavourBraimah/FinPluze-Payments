@@ -1,1 +1,21 @@
+# Secrets
 .env
+*.pem
+*.key
+
+# Terraform (state can contain sensitive values)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan
+crash.log
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+.pytest_cache/
+
+.DS_Store
